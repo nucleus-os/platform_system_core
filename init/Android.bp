@@ -77,6 +77,7 @@ init_device_sources = [
     "modalias_handler.cpp",
     "mount_handler.cpp",
     "mount_namespace.cpp",
+    "nucleus_container.cpp",
     "ota_utils.cpp",
     "persistent_properties.cpp",
     "persistent_properties.proto",

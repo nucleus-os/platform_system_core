@@ -25,8 +25,10 @@
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/vfs.h>
 #include <unistd.h>
 
+#include <android-base/file.h>
 #include <android-base/logging.h>
 #include <processgroup/cgroup_descriptor.h>
 #include <processgroup/processgroup.h>
@@ -134,6 +136,49 @@ static bool IsOptionalController(const CgroupController* controller) {
     return controller->flags() & CGROUPRC_CONTROLLER_FLAG_OPTIONAL;
 }
 
+static bool IsCgroup2MountedAt(const std::string& path) {
+    struct statfs filesystem{};
+    return statfs(path.c_str(), &filesystem) == 0 && filesystem.f_type == CGROUP2_SUPER_MAGIC;
+}
+
+static bool ValidateDelegatedCgroupRoot(const CgroupDescriptor& descriptor) {
+    const std::string& root = descriptor.controller()->path();
+    const passwd* expected_user = getpwnam(descriptor.uid().c_str());
+    if (expected_user == nullptr) {
+        LOG(ERROR) << "Unable to decode delegated cgroup UID '" << descriptor.uid() << "'";
+        return false;
+    }
+    const group* expected_group = getgrnam(descriptor.gid().c_str());
+    if (expected_group == nullptr) {
+        LOG(ERROR) << "Unable to decode delegated cgroup GID '" << descriptor.gid() << "'";
+        return false;
+    }
+    std::string processes;
+    if (!android::base::ReadFileToString(root + "/cgroup.procs", &processes)) {
+        PLOG(ERROR) << "Failed to read processes from delegated cgroup root";
+        return false;
+    }
+    if (processes.find_first_not_of(" \t\r\n") != std::string::npos) {
+        LOG(ERROR) << "Delegated cgroup root still contains processes";
+        return false;
+    }
+    struct stat root_stat{};
+    if (lstat(root.c_str(), &root_stat) != 0) {
+        PLOG(ERROR) << "Failed to inspect delegated cgroup root";
+        return false;
+    }
+    if (root_stat.st_uid != expected_user->pw_uid || root_stat.st_gid != expected_group->gr_gid ||
+        (root_stat.st_mode & 0777) != descriptor.mode()) {
+        LOG(ERROR) << "Delegated cgroup root has uid " << root_stat.st_uid << ", gid "
+                   << root_stat.st_gid << ", mode " << (root_stat.st_mode & 0777)
+                   << "; expected uid " << expected_user->pw_uid << " (" << descriptor.uid()
+                   << "), gid " << expected_group->gr_gid << " (" << descriptor.gid() << ")"
+                   << ", mode " << descriptor.mode();
+        return false;
+    }
+    return true;
+}
+
 static bool MountV2CgroupController(const CgroupDescriptor& descriptor) {
     const CgroupController* controller = descriptor.controller();
 
@@ -144,23 +189,34 @@ static bool MountV2CgroupController(const CgroupDescriptor& descriptor) {
         return false;
     }
 
-    // The memory_recursiveprot mount option has been introduced by kernel commit
-    // 8a931f801340 ("mm: memcontrol: recursive memory.low protection"; v5.7). Try first to
-    // mount with that option enabled. If mounting fails because the kernel is too old,
-    // retry without that mount option.
-    if (mount("none", controller->path(), "cgroup2", MS_NODEV | MS_NOEXEC | MS_NOSUID,
-              "memory_recursiveprot") < 0) {
-        LOG(INFO) << "Mounting memcg with memory_recursiveprot failed. Retrying without.";
+    const bool is_pre_mounted = IsCgroup2MountedAt(controller->path());
+    if (is_pre_mounted) {
+        if (!ValidateDelegatedCgroupRoot(descriptor)) {
+            return false;
+        }
+        LOG(INFO) << "Adopting pre-mounted cgroup v2 hierarchy at " << controller->path();
+    } else {
+        // The memory_recursiveprot mount option has been introduced by kernel commit
+        // 8a931f801340 ("mm: memcontrol: recursive memory.low protection"; v5.7). Try first to
+        // mount with that option enabled. If mounting fails because the kernel is too old,
+        // retry without that mount option.
         if (mount("none", controller->path(), "cgroup2", MS_NODEV | MS_NOEXEC | MS_NOSUID,
-                  nullptr) < 0) {
-            PLOG(ERROR) << "Failed to mount cgroup v2";
-            return IsOptionalController(controller);
+                  "memory_recursiveprot") < 0) {
+            LOG(INFO) << "Mounting memcg with memory_recursiveprot failed. Retrying without.";
+            if (mount("none", controller->path(), "cgroup2", MS_NODEV | MS_NOEXEC | MS_NOSUID,
+                      nullptr) < 0) {
+                PLOG(ERROR) << "Failed to mount cgroup v2";
+                return IsOptionalController(controller);
+            }
         }
     }
 
-    // selinux permissions change after mounting, so it's ok to change mode and owner now
-    if (!ChangeDirModeAndOwner(controller->path(), descriptor.mode(), descriptor.uid(),
-                               descriptor.gid())) {
+    // A pre-mounted hierarchy was delegated by the privileged container
+    // runtime and has already been validated above. Only a hierarchy mounted
+    // by Android itself still needs ownership initialized here.
+    if (!is_pre_mounted &&
+        !ChangeDirModeAndOwner(controller->path(), descriptor.mode(),
+                               descriptor.uid(), descriptor.gid())) {
         PLOG(ERROR) << "Change of ownership or mode failed for controller " << controller->name();
         return IsOptionalController(controller);
     }

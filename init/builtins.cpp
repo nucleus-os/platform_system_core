@@ -77,6 +77,7 @@
 #include "fscrypt_init_extensions.h"
 #include "init.h"
 #include "mount_namespace.h"
+#include "nucleus_container.h"
 #include "parser.h"
 #include "property_service.h"
 #include "reboot.h"
@@ -224,6 +225,7 @@ static Result<void> do_class_restart(const BuiltinArguments& args) {
 }
 
 static Result<void> do_domainname(const BuiltinArguments& args) {
+    if (IsNucleusContainer()) return {};
     if (auto result = WriteFile("/proc/sys/kernel/domainname", args[1]); !result.ok()) {
         return Error() << "Unable to write to /proc/sys/kernel/domainname: " << result.error();
     }
@@ -252,6 +254,14 @@ static Result<void> do_exec(const BuiltinArguments& args) {
 
     ServiceList::GetInstance().AddService(std::move(*service));
     return {};
+}
+
+static Result<void> do_exec_device_storage(const BuiltinArguments& args) {
+    if (IsNucleusContainer()) {
+        LOG(INFO) << "Skipping device-owned storage command for host-mounted Nucleus data";
+        return {};
+    }
+    return do_exec(args);
 }
 
 static Result<void> do_exec_background(const BuiltinArguments& args) {
@@ -320,6 +330,7 @@ static Result<void> do_load_exports(const BuiltinArguments& args) {
 }
 
 static Result<void> do_hostname(const BuiltinArguments& args) {
+    if (IsNucleusContainer()) return {};
     if (auto result = WriteFile("/proc/sys/kernel/hostname", args[1]); !result.ok()) {
         return Error() << "Unable to write to /proc/sys/kernel/hostname: " << result.error();
     }
@@ -505,6 +516,12 @@ static Result<void> do_mount(const BuiltinArguments& args) {
     const char* system = args[1].c_str();
     const char* source = args[2].c_str();
     const char* target = args[3].c_str();
+
+    if (IsNucleusContainer() &&
+        (args[1] == "tracefs" || args[1] == "configfs" || args[1] == "binder" ||
+         args[1] == "bpf" || args[1] == "pstore")) {
+        return {};
+    }
 
     if (android::base::StartsWith(source, "loop@")) {
         int mode = (flags & MS_RDONLY) ? O_RDONLY : O_RDWR;
@@ -774,7 +791,8 @@ static Result<void> do_trigger(const BuiltinArguments& args) {
 static int MakeSymlink(const std::string& target, const std::string& linkpath) {
     std::string secontext;
     // Passing 0 for mode should work.
-    if (SelabelLookupFileContext(linkpath, 0, &secontext) && !secontext.empty()) {
+    if (!IsNucleusContainer() && SelabelLookupFileContext(linkpath, 0, &secontext) &&
+        !secontext.empty()) {
         setfscreatecon(secontext.c_str());
     }
 
@@ -859,6 +877,9 @@ static Result<void> do_verity_update_state(const BuiltinArguments& args) {
 }
 
 static Result<void> do_write(const BuiltinArguments& args) {
+    if (IsNucleusContainer() && android::base::StartsWith(args[1], "/proc/sys/")) {
+        return {};
+    }
     if (auto result = WriteFile(args[1], args[2]); !result.ok()) {
         return ErrorIgnoreEnoent()
                << "Unable to write to file '" << args[1] << "': " << result.error();
@@ -1314,6 +1335,7 @@ const BuiltinFunctionMap& GetBuiltinFunctionMap() {
         {"enable",                  {1,     1,    {false,  do_enable}}},
         {"exec",                    {1,     kMax, {false,  do_exec}}},
         {"exec_background",         {1,     kMax, {false,  do_exec_background}}},
+        {"exec_device_storage",     {1,     kMax, {false,  do_exec_device_storage}}},
         {"exec_start",              {1,     1,    {false,  do_exec_start}}},
         {"export",                  {2,     2,    {false,  do_export}}},
         {"hostname",                {1,     1,    {true,   do_hostname}}},

@@ -41,6 +41,7 @@
 #include <selinux/android.h>
 #include <selinux/selinux.h>
 
+#include "nucleus_container.h"
 #include "selabel.h"
 #include "util.h"
 
@@ -448,11 +449,12 @@ void DeviceHandler::MakeDevice(const std::string& path, bool block, int major, i
     mode |= (block ? S_IFBLK : S_IFCHR);
 
     std::string secontext;
-    if (!SelabelLookupFileContextBestMatch(path, links, mode, &secontext)) {
+    if (!IsNucleusContainer() &&
+        !SelabelLookupFileContextBestMatch(path, links, mode, &secontext)) {
         PLOG(ERROR) << "Device '" << path << "' not created; cannot find SELinux label";
         return;
     }
-    if (!secontext.empty()) {
+    if (!IsNucleusContainer() && !secontext.empty()) {
         setfscreatecon(secontext.c_str());
     }
 
@@ -470,7 +472,8 @@ void DeviceHandler::MakeDevice(const std::string& path, bool block, int major, i
     }
     /* If the node already exists update its SELinux label and the file mode to handle cases when
      * it was created with the wrong context and file mode during coldboot procedure. */
-    if (mknod(path.c_str(), mode, dev) && (errno == EEXIST) && !secontext.empty()) {
+    if (mknod(path.c_str(), mode, dev) && (errno == EEXIST) &&
+        !IsNucleusContainer() && !secontext.empty()) {
         char* fcon = nullptr;
         int rc = lgetfilecon(path.c_str(), &fcon);
         if (rc < 0) {
@@ -509,7 +512,7 @@ out:
         PLOG(FATAL) << "setegid(AID_ROOT) failed";
     }
 
-    if (!secontext.empty()) {
+    if (!IsNucleusContainer() && !secontext.empty()) {
         setfscreatecon(nullptr);
     }
 }
@@ -648,7 +651,8 @@ void DeviceHandler::HandleDevice(const std::string& action, const std::string& d
             // Create symlink and make sure it's correctly labeled
             std::string secontext;
             // Passing 0 for mode should work.
-            if (SelabelLookupFileContext(link, 0, &secontext) && !secontext.empty()) {
+            if (!IsNucleusContainer() && SelabelLookupFileContext(link, 0, &secontext) &&
+                !secontext.empty()) {
                 setfscreatecon(secontext.c_str());
             }
 

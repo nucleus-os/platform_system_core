@@ -67,6 +67,7 @@
 #include "builtin_arguments.h"
 #include "init.h"
 #include "mount_namespace.h"
+#include "nucleus_container.h"
 #include "property_service.h"
 #include "reboot_utils.h"
 #include "service.h"
@@ -955,10 +956,14 @@ static void DoReboot(unsigned int cmd, const std::string& reason,
     // 3. send volume abort_fuse and volume shutdown to vold
     Service* vold_service = ServiceList::GetInstance().FindService("vold");
     if (vold_service != nullptr && vold_service->IsRunning()) {
-        // Manually abort FUSE connections, since the FUSE daemon is already dead
-        // at this point, and unmounting it might hang.
-        CallVdc("volume", "abort_fuse");
-        CallVdc("volume", "shutdown");
+        if (IsNucleusContainer()) {
+            LOG(INFO) << "Skipping vold shutdown commands for host-mounted Nucleus data";
+        } else {
+            // Manually abort FUSE connections, since the FUSE daemon is already dead
+            // at this point, and unmounting it might hang.
+            CallVdc("volume", "abort_fuse");
+            CallVdc("volume", "shutdown");
+        }
         vold_service->Stop();
     } else {
         LOG(INFO) << "vold not running, skipping vold shutdown";

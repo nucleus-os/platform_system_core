@@ -99,7 +99,7 @@ static void ParseEvent(const char* msg, Uevent* uevent) {
 UeventListener::UeventListener(size_t uevent_socket_rcvbuf_size) {
     device_fd_.reset(uevent_open_socket(uevent_socket_rcvbuf_size, true));
     if (device_fd_ == -1) {
-        LOG(FATAL) << "Could not open uevent socket";
+        PLOG(FATAL) << "Could not open uevent socket";
     }
 
     fcntl(device_fd_.get(), F_SETFL, O_NONBLOCK);

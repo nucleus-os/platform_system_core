@@ -42,6 +42,7 @@
 #include <json/reader.h>
 #include <json/value.h>
 
+using android::base::GetProperty;
 using android::base::GetThreadId;
 using android::base::GetUintProperty;
 using android::base::StringPrintf;
@@ -518,6 +519,52 @@ bool WriteFileAction::WriteValueToFile(const std::string& value_, ResourceCacheT
         path = proc_path_;
     }
 
+    path = StringReplace(path, "<uid>", std::to_string(uid), true);
+    if (path.find("<cgroup_path>") != std::string::npos) {
+        if (pid <= 0) {
+            LOG(ERROR) << "Cannot resolve cgroup v2 path for invalid pid " << pid;
+            return false;
+        }
+        std::string memberships;
+        if (!android::base::ReadFileToString(
+                    StringPrintf("/proc/%d/cgroup", pid), &memberships)) {
+            PLOG(ERROR) << "Failed to read cgroup v2 membership for pid " << pid;
+            return false;
+        }
+        std::string unified_path;
+        for (const std::string& line : android::base::Split(memberships, "\n")) {
+            if (android::base::StartsWith(line, "0::/")) {
+                unified_path = line.substr(3);
+                break;
+            }
+        }
+        bool valid_path = !unified_path.empty() && unified_path.front() == '/';
+        for (const std::string& component : android::base::Split(unified_path, "/")) {
+            if (component == "." || component == "..") {
+                valid_path = false;
+                break;
+            }
+        }
+        if (!valid_path) {
+            LOG(ERROR) << "Invalid cgroup v2 membership for pid " << pid
+                       << ": " << unified_path;
+            return false;
+        }
+        path = StringReplace(
+                path, "<cgroup_path>", "/sys/fs/cgroup" + unified_path, true);
+    } else {
+        path = StringReplace(path, "<pid>", std::to_string(pid), true);
+    }
+
+    if (value.empty() && android::base::EndsWith(path, "/cpuset.cpus")) {
+        if (!android::base::ReadFileToString(
+                    path + ".effective", &value)) {
+            PLOG(ERROR) << "Failed to inherit effective CPUs for " << path;
+            return false;
+        }
+        value = android::base::Trim(value);
+    }
+
     // Use WriteStringToFd instead of WriteStringToFile because the latter will open file with
     // O_TRUNC which causes kernfs_mutex contention
     unique_fd tmp_fd(TEMP_FAILURE_RETRY(open(path.c_str(), O_WRONLY | O_CLOEXEC)));
@@ -559,9 +606,7 @@ ProfileAction::CacheUseResult WriteFileAction::UseCachedFd(ResourceCacheType cac
 
     if (cache_type == ResourceCacheType::RCT_TASK &&
         fd_[cache_type] == FdCacheHelper::FDS_APP_DEPENDENT) {
-        // application-dependent path can't be used with tid
-        LOG(ERROR) << Name() << ": application profile can't be applied to a thread";
-        return ProfileAction::FAIL;
+        return ProfileAction::UNUSED;
     }
     return ProfileAction::UNUSED;
 }
@@ -1034,6 +1079,32 @@ bool TaskProfiles::Load(const CgroupMap& cg_map, const std::string& file_name) {
                 } else {
                     LOG(WARNING) << "SetAttribute: unknown attribute: " << attr_name;
                 }
+            } else if (action_name == "SetCgroupV2Attribute") {
+                const std::string controller_name = params_val["Controller"].asString();
+                const std::string interface_name = params_val["Interface"].asString();
+                const std::string property_name = params_val["PropertyName"].asString();
+                const std::string default_value = params_val["DefaultValue"].asString();
+                const auto controller = cg_map.FindController(controller_name);
+                if (!controller.HasValue() || controller.version() != 2) {
+                    LOG(ERROR) << "SetCgroupV2Attribute requires available cgroup v2 controller "
+                               << controller_name;
+                    return false;
+                }
+                if (interface_name.empty()) {
+                    LOG(ERROR) << "SetCgroupV2Attribute requires an interface";
+                    return false;
+                }
+                const std::string path = StringPrintf(
+                        "<cgroup_path>/%s.%s",
+                        controller_name.c_str(), interface_name.c_str());
+                const std::string value = property_name.empty()
+                        ? default_value
+                        : GetProperty(property_name, default_value);
+                profile->Add(std::make_unique<WriteFileAction>(
+                        path,
+                        path,
+                        value,
+                        true));
             } else if (action_name == "WriteFile") {
                 std::string attr_filepath = params_val["FilePath"].asString();
                 std::string attr_procfilepath = params_val["ProcFilePath"].asString();

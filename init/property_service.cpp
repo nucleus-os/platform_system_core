@@ -66,6 +66,7 @@
 #include "debug_ramdisk.h"
 #include "epoll.h"
 #include "init.h"
+#include "nucleus_container.h"
 #include "persistent_properties.h"
 #include "property_type.h"
 #include "proto_utils.h"
@@ -144,6 +145,9 @@ void StopSendingMessages() {
 }
 
 bool CanReadProperty(const std::string& source_context, const std::string& name) {
+    if (IsNucleusContainer()) {
+        return true;
+    }
     const char* target_context = nullptr;
     property_info_area->GetPropertyInfo(name.c_str(), &target_context, nullptr);
 
@@ -161,6 +165,9 @@ bool CanReadProperty(const std::string& source_context, const std::string& name)
 
 static bool CheckMacPerms(const std::string& name, const char* target_context,
                           const char* source_context, const ucred& cr) {
+    if (IsNucleusContainer()) {
+        return true;
+    }
     if (!target_context || !source_context) {
         return false;
     }
@@ -632,7 +639,7 @@ static void handle_property_set_fd(int fd) {
         prop_value[PROP_VALUE_MAX-1] = 0;
 
         std::string source_context;
-        if (!socket.GetSourceContext(&source_context)) {
+        if (!IsNucleusContainer() && !socket.GetSourceContext(&source_context)) {
             PLOG(ERROR) << "Unable to set property '" << prop_name << "': getpeercon() failed";
             return;
         }
@@ -659,7 +666,7 @@ static void handle_property_set_fd(int fd) {
         }
 
         std::string source_context;
-        if (!socket.GetSourceContext(&source_context)) {
+        if (!IsNucleusContainer() && !socket.GetSourceContext(&source_context)) {
             PLOG(ERROR) << "Unable to set property '" << name << "': getpeercon() failed";
             socket.SendUint32(PROP_ERROR_PERMISSION_DENIED);
             return;

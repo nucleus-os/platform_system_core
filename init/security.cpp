@@ -15,6 +15,7 @@
  */
 
 #include "security.h"
+#include "nucleus_container.h"
 #include "util.h"
 
 #include <errno.h>
@@ -94,6 +95,9 @@ static bool SetMmapRndBitsMin(int start, int min, bool compat) {
 // ec9ee4acd97c drivers: char: random: add get_random_long()
 // 5ef11c35ce86 mm: ASLR: use get_random_long()
 Result<void> SetMmapRndBitsAction(const BuiltinArguments&) {
+    if (IsNucleusContainer()) {
+        return {};
+    }
 // values are arch-dependent
 #if defined(USER_MODE_LINUX)
     // uml does not support mmap_rnd_bits

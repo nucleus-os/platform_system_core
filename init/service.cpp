@@ -47,6 +47,7 @@
 
 #include "interprocess_fifo.h"
 #include "lmkd_service.h"
+#include "nucleus_container.h"
 #include "service_list.h"
 #include "util.h"
 
@@ -259,7 +260,7 @@ void Service::SetProcessAttributesAndCaps(InterprocessFifo setsid_finished) {
         LOG(FATAL) << "cannot set attribute for " << name_ << ": " << result.error();
     }
 
-    if (!seclabel_.empty()) {
+    if (!IsNucleusContainer() && !seclabel_.empty()) {
         if (setexeccon(seclabel_.c_str()) < 0) {
             PLOG(FATAL) << "cannot setexeccon('" << seclabel_ << "') for " << name_;
         }
@@ -669,7 +670,9 @@ Result<void> Service::Start() {
     }
 
     std::string scon;
-    if (!seclabel_.empty()) {
+    if (IsNucleusContainer()) {
+        scon.clear();
+    } else if (!seclabel_.empty()) {
         scon = seclabel_;
     } else {
         auto result = ComputeContextFromExecutable(args_[0]);

@@ -29,6 +29,20 @@
 
 extern "C" {
 
+static void uevent_log_error(const char* operation) {
+    int saved_errno = errno;
+    fprintf(stderr, "uevent: %s failed: %s\n", operation, strerror(saved_errno));
+    errno = saved_errno;
+}
+
+static int uevent_close_after_error(int socket, const char* operation) {
+    int saved_errno = errno;
+    uevent_log_error(operation);
+    close(socket);
+    errno = saved_errno;
+    return -1;
+}
+
 /**
  * Like recv(), but checks that messages actually originate from the kernel.
  */
@@ -103,31 +117,35 @@ out:
 int uevent_create_socket(int buf_sz, bool passcred) {
     int s = socket(PF_NETLINK, SOCK_DGRAM | SOCK_CLOEXEC, NETLINK_KOBJECT_UEVENT);
     if (s < 0) {
-        return -1;
+        uevent_log_error("socket(NETLINK_KOBJECT_UEVENT)");
+        return s;
     }
 
     int buf_sz_readback = 0;
     socklen_t optlen = sizeof(buf_sz_readback);
 
-    if (setsockopt(s, SOL_SOCKET, SO_RCVBUF, &buf_sz, sizeof(buf_sz)) < 0 ||
-          getsockopt(s, SOL_SOCKET, SO_RCVBUF, &buf_sz_readback, &optlen) < 0) {
-        close(s);
-        return -1;
+    if (setsockopt(s, SOL_SOCKET, SO_RCVBUF, &buf_sz, sizeof(buf_sz)) < 0) {
+        return uevent_close_after_error(s, "setsockopt(SO_RCVBUF)");
     }
+    if (getsockopt(s, SOL_SOCKET, SO_RCVBUF, &buf_sz_readback, &optlen) < 0) {
+        return uevent_close_after_error(s, "getsockopt(SO_RCVBUF)");
+    }
+
     /* Only if SO_RCVBUF was not effective, try SO_RCVBUFFORCE. Generally, we
      * want to avoid SO_RCVBUFFORCE, because it generates SELinux denials in
      * case we don't have CAP_NET_ADMIN. This is the case, for example, for
      * healthd. */
     if (buf_sz_readback < 2 * buf_sz) {
         if (setsockopt(s, SOL_SOCKET, SO_RCVBUFFORCE, &buf_sz, sizeof(buf_sz)) < 0) {
-            close(s);
-            return -1;
+            uevent_log_error("setsockopt(SO_RCVBUFFORCE); using SO_RCVBUF");
         }
     }
 
     int on = passcred;
 
-    setsockopt(s, SOL_SOCKET, SO_PASSCRED, &on, sizeof(on));
+    if (setsockopt(s, SOL_SOCKET, SO_PASSCRED, &on, sizeof(on)) < 0) {
+        uevent_log_error("setsockopt(SO_PASSCRED)");
+    }
 
     return s;
 }
@@ -144,7 +162,11 @@ int uevent_bind(int socket) {
             .nl_pid = 0,
             .nl_groups = 0xffffffff,
     };
-    return bind(socket, (struct sockaddr*)&addr, sizeof(addr));
+    int result = bind(socket, (struct sockaddr*)&addr, sizeof(addr));
+    if (result < 0) {
+        uevent_log_error("bind(NETLINK_KOBJECT_UEVENT)");
+    }
+    return result;
 }
 
 /*

@@ -77,6 +77,7 @@
 #include "lmkd_service.h"
 #include "mount_handler.h"
 #include "mount_namespace.h"
+#include "nucleus_container.h"
 #include "ota_utils.h"
 #include "property_service.h"
 #include "proto_utils.h"
@@ -1119,22 +1120,26 @@ int SecondStageMain(int argc, char** argv) {
 
     // Umount the debug ramdisk so property service doesn't read .prop files from there, when it
     // is not meant to.
-    if (!load_debug_prop) {
+    if (!IsNucleusContainer() && !load_debug_prop) {
         UmountDebugRamdisk();
     }
 
     PropertyInit();
 
     // Umount second stage resources after property service has read the .prop files.
-    UmountSecondStageRes();
+    if (!IsNucleusContainer()) {
+        UmountSecondStageRes();
+    }
 
     // Umount the debug ramdisk after property service has read the .prop files when it means to.
-    if (load_debug_prop) {
+    if (!IsNucleusContainer() && load_debug_prop) {
         UmountDebugRamdisk();
     }
 
     // Mount extra filesystems required during second stage init
-    MountExtraFilesystems();
+    if (!IsNucleusContainer()) {
+        MountExtraFilesystems();
+    }
 
     // Now set up SELinux for second stage.
     SelabelInitialize();

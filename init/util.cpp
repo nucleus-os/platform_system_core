@@ -44,6 +44,8 @@
 #include <cutils/sockets.h>
 #include <selinux/android.h>
 
+#include "nucleus_container.h"
+
 #if defined(__ANDROID__)
 #include <fs_mgr.h>
 #endif
@@ -96,7 +98,7 @@ Result<uid_t> DecodeUid(const std::string& name) {
  */
 Result<int> CreateSocket(const std::string& name, int type, bool passcred, bool should_listen,
                          mode_t perm, uid_t uid, gid_t gid, const std::string& socketcon) {
-    if (!socketcon.empty()) {
+    if (!IsNucleusContainer() && !socketcon.empty()) {
         if (setsockcreatecon(socketcon.c_str()) == -1) {
             return ErrnoError() << "setsockcreatecon(\"" << socketcon << "\") failed";
         }
@@ -107,7 +109,7 @@ Result<int> CreateSocket(const std::string& name, int type, bool passcred, bool 
         return ErrnoError() << "Failed to open socket '" << name << "'";
     }
 
-    if (!socketcon.empty()) setsockcreatecon(nullptr);
+    if (!IsNucleusContainer() && !socketcon.empty()) setsockcreatecon(nullptr);
 
     struct sockaddr_un addr;
     memset(&addr, 0 , sizeof(addr));
@@ -119,7 +121,8 @@ Result<int> CreateSocket(const std::string& name, int type, bool passcred, bool 
     }
 
     std::string secontext;
-    if (SelabelLookupFileContext(addr.sun_path, S_IFSOCK, &secontext) && !secontext.empty()) {
+    if (!IsNucleusContainer() &&
+        SelabelLookupFileContext(addr.sun_path, S_IFSOCK, &secontext) && !secontext.empty()) {
         setfscreatecon(secontext.c_str());
     }
 
@@ -189,7 +192,8 @@ Result<std::string> ReadFile(const std::string& path) {
 
 static int OpenFile(const std::string& path, int flags, mode_t mode) {
     std::string secontext;
-    if (SelabelLookupFileContext(path, mode, &secontext) && !secontext.empty()) {
+    if (!IsNucleusContainer() && SelabelLookupFileContext(path, mode, &secontext) &&
+        !secontext.empty()) {
         setfscreatecon(secontext.c_str());
     }
 
@@ -247,7 +251,8 @@ int wait_for_file(const char* filename, std::chrono::nanoseconds timeout) {
 
 bool make_dir(const std::string& path, mode_t mode) {
     std::string secontext;
-    if (SelabelLookupFileContext(path, mode, &secontext) && !secontext.empty()) {
+    if (!IsNucleusContainer() && SelabelLookupFileContext(path, mode, &secontext) &&
+        !secontext.empty()) {
         setfscreatecon(secontext.c_str());
     }
 

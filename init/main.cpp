@@ -17,6 +17,7 @@
 #include "builtins.h"
 #include "first_stage_init.h"
 #include "init.h"
+#include "nucleus_container.h"
 #include "selinux.h"
 #include "subcontext.h"
 #include "ueventd.h"
@@ -75,6 +76,14 @@ int main(int argc, char** argv) {
         }
 
         if (!strcmp(argv[1], "second_stage")) {
+            return SecondStageMain(argc, argv);
+        }
+
+        if (!strcmp(argv[1], "nucleus_container")) {
+            if (auto result = EnterNucleusContainer(); !result.ok()) {
+                LOG(FATAL) << "Could not enter the Nucleus container: " << result.error();
+            }
+            LOG(INFO) << "Nucleus container mode: Android SELinux is unavailable";
             return SecondStageMain(argc, argv);
         }
     }

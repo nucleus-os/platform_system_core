@@ -35,6 +35,7 @@
 #include <processgroup/processgroup.h>
 
 #include "mount_namespace.h"
+#include "nucleus_container.h"
 #include "util.h"
 
 using android::base::GetProperty;
@@ -286,6 +287,13 @@ Result<void> SetProcessAttributes(const ProcessAttributes& attr, InterprocessFif
 
     for (const auto& rlimit : attr.rlimits) {
         if (setrlimit(rlimit.first, &rlimit.second) == -1) {
+            const int saved_errno = errno;
+            if (IsNucleusContainer() && saved_errno == EPERM) {
+                errno = saved_errno;
+                PLOG(WARNING) << "cannot apply service rlimit in Nucleus container";
+                continue;
+            }
+            errno = saved_errno;
             return ErrnoErrorf("setrlimit({}, {{rlim_cur={}, rlim_max={}}}) failed", rlimit.first,
                                rlimit.second.rlim_cur, rlimit.second.rlim_max);
         }
@@ -307,7 +315,15 @@ Result<void> SetProcessAttributes(const ProcessAttributes& attr, InterprocessFif
 
     if (attr.priority != 0) {
         if (setpriority(PRIO_PROCESS, 0, attr.priority) != 0) {
-            return ErrnoError() << "setpriority failed";
+            const int saved_errno = errno;
+            if (IsNucleusContainer() &&
+                (saved_errno == EACCES || saved_errno == EPERM)) {
+                errno = saved_errno;
+                PLOG(WARNING) << "cannot apply service priority in Nucleus container";
+            } else {
+                errno = saved_errno;
+                return ErrnoError() << "setpriority failed";
+            }
         }
     }
     return {};
