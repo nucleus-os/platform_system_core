@@ -19,7 +19,7 @@ package {
 
 prebuilt_etc {
     name: "cgroups.json",
-    src: "//device/nucleus/nucleus_x86_64:nucleus_cgroups_config",
+    src: "//device/nucleus/common:nucleus_cgroups_config",
 }
 
 prebuilt_etc {
@@ -31,7 +31,7 @@ prebuilt_etc {
 
 prebuilt_etc {
     name: "task_profiles.json",
-    src: "//device/nucleus/nucleus_x86_64:nucleus_task_profiles_config",
+    src: "//device/nucleus/common:nucleus_task_profiles_config",
 }
 
 cc_defaults {
